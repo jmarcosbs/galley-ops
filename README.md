@@ -76,17 +76,61 @@ git submodule update --init --recursive
 
 > Each directory ships its own README/Makefile; below is the condensed version.
 
-1. **Backend** – configure `.env`, install deps, run `docker compose up` in `service/`. API lives at `http://localhost:8002`, WebSocket at `http://localhost:8006`.
-2. **Internal app** – inside `app/`, create `.env.local` with `NEXT_PUBLIC_API_BASE_URL` + `NEXT_PUBLIC_WS_BASE_URL`, then `npm install && npm run dev`.
-3. **Landing** – `npm install && npm run dev` in `landing/` (port 4321). Makefile helps deploy.
-4. **Driver** – add `.env` with printer names, `pip install -r requirements.txt`, run `uvicorn main:app`.
-5. **A4 menu** – open `a4-menu/index.html` in the browser or print/save as PDF.
+### App, service e driver juntos
+
+Requer Docker Compose v2. Em um clone limpo, crie os arquivos locais a partir dos exemplos:
+
+```bash
+cp -n .env.example .env
+cp -n app/.env.local.example app/.env.local
+cp -n driver/.env.example driver/.env
+cp -n service/.env.example service/.env
+```
+
+O Compose também sobe PostgreSQL 16 e persiste os dados no volume `postgres_data`. O `.env` da raiz define `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` e a porta publicada; os valores de exemplo são fictícios e servem apenas para desenvolvimento local. Depois, na raiz:
+
+```bash
+docker compose up --build
+```
+
+O Compose raiz declara o app, o driver, Django, ASGI, os três workers Celery, Redis e PostgreSQL. O arquivo `service/docker-compose.yml` continua disponível para subir apenas o backend; nesse modo, configure `POSTGRES_HOST` em `service/.env` para apontar para um banco externo.
+
+- App: `http://localhost:3000`
+- API do service: `http://localhost:8002`
+- WebSocket do service: `ws://localhost:8006`
+- Driver: `http://localhost:8000` (`/health` para verificar disponibilidade)
+
+No Compose raiz, o driver fica em modo de log: os endpoints recebem os payloads e os escrevem nos logs sem acessar uma impressora. Para acompanhar:
+
+```bash
+docker compose logs -f driver
+```
+
+Encerre com `docker compose down`.
+
+#### Seed de desenvolvimento
+
+Com o Compose no ar e as migrations aplicadas, crie dados fictícios para navegar pela aplicação:
+
+```bash
+docker compose exec service python manage.py seed_dev
+```
+
+O comando cria um usuário superadmin local (`devadmin` / `devadmin123`), um cardápio demonstrativo com 15 pratos e bebidas, acompanhamentos e um ticket encerrado com cinco itens. A liquidação é simulada (R$ 377,00) e não contém XML nem dados de emissão de NFC-e; nenhum trabalho é enviado ao driver de impressão. O seed não apaga dados e pode ser executado novamente. Para trocar as credenciais, informe `--username` e `--password`. O comando só funciona com `DEBUG=True`.
+
+### Rodar os componentes separadamente
+
+1. **Backend** – configure `service/.env` e execute `docker compose up` em `service/`. API em `http://localhost:8002`, WebSocket em `http://localhost:8006`. Se o driver estiver rodando diretamente no host, defina `PRINTER_SERVER_URL=http://host.docker.internal:8000` em `service/.env`.
+2. **Internal app** – dentro de `app/`, crie `.env.local` com `NEXT_PUBLIC_API_BASE_URL` + `NEXT_PUBLIC_WS_BASE_URL`, depois execute `npm install && npm run dev`.
+3. **Landing** – execute `npm install && npm run dev` em `landing/` (porta 4321). O Makefile ajuda no deploy.
+4. **Driver** – em Windows, configure `driver/.env` com os nomes das impressoras, instale `requirements.txt` e execute `uvicorn main:app`.
+5. **A4 menu** – abra `a4-menu/index.html` no navegador ou salve/imprima como PDF.
 
 ## Branding customization
 
 - **Landing (Astro)** – all public information (name, slogan, address, social links, SEO, PT/EN/ES copy) is read from the `PUBLIC_BRAND_*` variables defined in `landing/.env`. The `landing/src/data/brand.ts` module centralizes the parsing and can be extended to other fields.
 - **Internal app (Next.js)** – create `app/.env.local` from `app/.env.local.example` and set `NEXT_PUBLIC_BRAND_*` / `NEXT_PUBLIC_PWA_*` to update headers, login, and PWA metadata without touching the code.
-- **Printed material and seeds** – the menus in `a4-menu/` and the Django commands in `service/menu/management/commands/` already use neutral names (e.g., “Camarão da Casa”). Adjust the texts freely or replicate your menu.
+- **Printed material and menu import** – the menus in `a4-menu/` and the cardápio loader in `service/menu/management/commands/` use sample names (e.g., “Camarão da Casa”). Adjust the texts freely or replicate your menu.
 - **Collections + driver** – `docs/*.postman_collection.json` and `driver/README.md` now describe the API generically. Update the sample fields (`company_name`, `company_address`, etc.) for each client.
   
 
