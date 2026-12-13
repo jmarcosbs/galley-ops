@@ -1,48 +1,50 @@
-# Documentacao do diretorio `docs`
+# The `docs` directory
 
-Este diretorio guarda as colecoes Postman usadas para testar rapidamente os servicos do ecossistema Galley Ops (backend + driver) sem depender do aplicativo ou da dashboard. Use-o para importar requests pre-configurados e substituir apenas os valores sensiveis (URLs, tokens e UUIDs reais).
+This directory contains Postman collections for testing Galley Ops services (backend and printing driver) without the app or dashboard. Import the preconfigured requests and replace environment-specific values such as URLs, tokens, and UUIDs.
 
-## Como importar no Postman
-1. Abra o Postman e clique em **Import**.
-2. Escolha a aba **File** e selecione o JSON desejado dentro de `docs/`.
-3. Defina as variaveis listadas abaixo em **Variables** apos a importacao.
-4. Execute os requests conforme necessario.
+## Importing into Postman
 
-> Recomendacao: mantenha uma collection environment (ex.: `Local`, `Staging`) para facilitar a troca de `baseUrl`/`base_url` e credenciais quando alternar entre ambientes.
+1. Open Postman and click **Import**.
+2. Choose **File** and select the desired JSON file in `docs/`.
+3. Set the variables listed below under **Variables** after importing.
+4. Run requests as needed.
 
-## `service.postman_collection.json` (API do backend)
+> Use Postman environments such as `Local` and `Staging` to switch base URLs and credentials between environments.
 
-Colecao principal do backend Django exposto no servico `service/`. O valor padrao de `baseUrl` eh `http://localhost:8002`, o mesmo utilizado pelo `docker-compose.yml` local.
+## `service.postman_collection.json` (backend API)
 
-### Variaveis suportadas
-- `baseUrl`: URL base da API (ex.: `http://localhost:8002`).
-- `accessToken` e `refreshToken`: tokens JWT emitidos pelos endpoints de autenticacao.
-- `dishUuid`, `sideDishUuid`, `dishOrderUuid`, `settlementUuid`: UUIDs reais retornados pela API. Substitua pelos valores obtidos nas chamadas de lista para evitar erros 404.
+The main collection targets the Django backend in `service/`. The default `baseUrl` is `http://localhost:8002`, matching the local `docker-compose.yml` configuration.
 
-### Endpoints incluidos
-- `POST /api/users/token/`: autentica usuario (SimpleJWT) e retorna `access`/`refresh`.
-- `POST /api/users/token/refresh/`: renova o `access` sem precisar reenviar credenciais.
-- `GET /api/menu/`: retorna cardapio completo com categorias, pratos e acompanhamentos.
-- `POST /api/order/`: abre ou reaproveita um ticket e registra novos itens.
-- `GET /api/open-tables/`: lista mesas com pedidos em aberto ou parcialmente pagos (requer JWT).
-- `POST /api/ticket-settlement/`: processa fechamento total ou parcial; o status vira `closed` ao zerar itens ou `partially_paid` caso contrario. **Importante:** o backend exige `additions_percentage = 10` (acrescimo fixo) e aceita `discounts_percentage` opcional.
-- `POST /api/tickets/update/`: atualiza numero/localizacao da mesa enquanto houver ticket aberto.
-- `POST /api/ticket-settlement/{{settlementUuid}}/reprint/`: dispara nova impressao da conta via driver integrado.
+### Supported variables
 
-Os corpos de exemplo disponibilizam o formato aceito pelo backend. Ajuste `ticket`, `dishes`, quantidades e notas de acordo com o fluxo real capturado pela dashboard ou pelo app dos garcons.
+- `baseUrl`: API base URL (for example, `http://localhost:8002`).
+- `accessToken` and `refreshToken`: JWT tokens issued by the authentication endpoints.
+- `dishUuid`, `sideDishUuid`, `dishOrderUuid`, `settlementUuid`: actual UUIDs returned by the API. Replace these with values from list responses to avoid 404 errors.
 
-## `printer.postman_collection.json` (API do driver)
+### Included endpoints
 
-Colecao dedicada ao driver de impressao em `driver/`. Por padrao usa `base_url = http://localhost:8000` (porta exposta pelo `uvicorn main:app --host 0.0.0.0 --port 8000`).
+- `POST /api/users/token/`: authenticates a user through SimpleJWT and returns `access` and `refresh` tokens.
+- `POST /api/users/token/refresh/`: renews the access token without resending credentials.
+- `GET /api/menu/`: returns the complete menu, including categories, dishes, and side dishes.
+- `POST /api/order/`: opens or reuses a ticket and records new items.
+- `GET /api/open-tables/`: lists tables with open or partially paid orders (requires JWT).
+- `POST /api/ticket-settlement/`: processes full or partial settlement. The status becomes `closed` when no items remain, or `partially_paid` otherwise. **Requirement:** the backend expects `additions_percentage = 10` (fixed service charge) and accepts an optional `discounts_percentage`.
+- `POST /api/tickets/update/`: updates the table number or location while a ticket is open.
+- `POST /api/ticket-settlement/{{settlementUuid}}/reprint/`: requests another bill print through the integrated driver.
 
-### Endpoints incluidos
-- `GET /health`: verifica se o driver esta online.
-- `POST /print-bar`: envia apenas itens do departamento `copa` para a impressora configurada em `BAR_PRINTER`.
-- `POST /print-kitchen`: imprime itens `cozinha` na impressora configurada em `DEFAULT_PRINTER`.
-- `POST /print-bill`: imprime a conta final (itens, servico, totais e dados fiscais) usando `BILL_PRINTER`/logo configurado.
+Sample payloads show the format accepted by the backend. Adjust `ticket`, `dishes`, quantities, and notes to match the actual workflow captured by the dashboard or waiter app.
 
-Os bodies contidos no JSON seguem os mesmos exemplos presentes em `driver/README.md`. Edite apenas os campos dinamicos (mesa, itens, impostos, chaves NFC-e etc.) para refletir o pedido real antes de chamar o endpoint.
+## `printer.postman_collection.json` (driver API)
 
----
+This collection targets the printing driver in `driver/`. It defaults to `base_url = http://localhost:8000`, the port used by `uvicorn main:app --host 0.0.0.0 --port 8000`.
 
-Caso crie novas colecoes ou atualize os endpoints existentes, lembre-se de commitar tanto o arquivo `.postman_collection.json` quanto eventuais instrucoes adicionais aqui no `README.md` para manter o time alinhado.
+### Included endpoints
+
+- `GET /health`: checks whether the driver is online.
+- `POST /print-bar`: prints only `bar` department items on the printer configured through `BAR_PRINTER`.
+- `POST /print-kitchen`: prints `kitchen` department items on the printer configured through `KITCHEN_PRINTER`.
+- `POST /print-bill`: prints the final bill (items, service fee, totals, and fiscal information) using the configured bill printer and logo.
+
+For Windows installations, saved printer selections take precedence over environment variables. The JSON payloads follow the examples in `driver/README.md`. Update dynamic fields such as table, items, taxes, and NFC-e access keys to match the actual order before calling an endpoint.
+
+When adding collections or updating endpoints, include both the `.postman_collection.json` file and any corresponding README instructions in your changes.
