@@ -1,3 +1,5 @@
 /.env
 /.local/
 *.tfplan
+/.superpowers/
+/docs/superpowers/
