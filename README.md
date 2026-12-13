@@ -22,6 +22,59 @@ Galley Ops is a fully bootstrapped platform to digitize a family-owned restauran
 └── docs/         # Postman collections and docs
 ```
 
+## Arquitetura em nuvem (AWS)
+
+A infraestrutura reutilizavel esta em [`infra/aws/`](infra/aws/). A regiao, os dominios, os nomes dos recursos e o backend de estado sao configurados por instalacao em arquivos locais ignorados. O diagrama mostra a arquitetura de referencia; consulte o [guia de deploy](infra/aws/DEPLOY.md). A landing page e o driver fisico permanecem fora dessa infraestrutura.
+
+```mermaid
+flowchart TB
+    client[Clientes e app interno] --> cdn
+    dns[service.example.com<br/>dominio configuravel] -. futuro .-> alb
+
+    subgraph aws[AWS - regiao configurada]
+        subgraph vpc[VPC 10.20.0.0/16]
+            subgraph public[Sub-redes publicas - 2 zonas]
+                alb[Application Load Balancer<br/>HTTP de teste; HTTPS apos ACM]
+                nat[NAT Gateway]
+            end
+            subgraph private_app[Sub-redes privadas da aplicacao - 2 zonas]
+                web[ECS Fargate: Django web<br/>API REST]
+                asgi[ECS Fargate: Daphne<br/>WebSockets /ws/*]
+                default[ECS Fargate: Celery default]
+                notifications[ECS Fargate: Celery notifications]
+                printing[ECS Fargate: Celery impressao<br/>3 processos; filas kitchen, bar, printing]
+            end
+            subgraph private_data[Sub-redes privadas de dados - 2 zonas]
+                rds[(RDS PostgreSQL 17<br/>Single-AZ)]
+                redis[(ElastiCache Redis<br/>broker e canais)]
+            end
+            private_app --> nat
+        end
+        ecr[ECR<br/>imagem do service] --> private_app
+        secrets[Secrets Manager<br/>Django, RDS, Telegram, Tailscale] --> private_app
+        private_app --> logs[CloudWatch Logs]
+        acm[ACM<br/>certificado do dominio proprio<br/>somente no corte] -. HTTPS futuro .-> alb
+        app_bucket[(S3 privado<br/>export estatico do app)]
+        cdn[CloudFront<br/>front e API de homologacao] -. leitura privada .-> app_bucket
+        state[S3<br/>estado remoto do Terraform]
+    end
+
+    cdn -->|API e WebSockets| alb
+    alb -->|REST| web
+    alb -->|/ws/*| asgi
+    web --> rds
+    asgi --> redis
+    default --> redis
+    notifications --> redis
+    printing --> redis
+    default --> rds
+    notifications --> rds
+    printing --> rds
+    printing -. Tailscale .-> driver[Driver local de impressao<br/>fora da AWS]
+```
+
+**Configuracao por instalacao:** copie os exemplos `terraform.tfvars.example` e `backend.hcl.example` para os arquivos locais ignorados, mantendo os valores reais fora do repositorio. Os segredos e dados operacionais do restaurante ficam no AWS Secrets Manager. O estado ligado/desligado dos servicos depende da configuracao de cada ambiente. LangChain usa OpenAI para interpretar pedidos e Amazon Transcribe para voz.
+
 ## Module highlights
 
 ### Landing (`landing/`)
@@ -42,7 +95,7 @@ Galley Ops is a fully bootstrapped platform to digitize a family-owned restauran
 - Dashboard prints the 10% service report and shows tables in real time.
 
 ### Backend (`service/`)
-- **Django 5 + DRF** REST API, Channels for WebSockets, Celery queues (`default`, `notifications`, `printing`).
+- **Django 5 + DRF** REST API, Channels for WebSockets, Celery queues (`default`, `notifications`, `kitchen`, `bar`, `printing`).
 - Core apps: `menu`, `orders`, `nfce` (PyNFe + certificate A1 for SEFAZ).
 - Issues official NFC‑e invoices in production.
 - Role-based logins (waiter, cashier, admin) with tailored permissions.
@@ -87,13 +140,13 @@ cp -n driver/.env.example driver/.env
 cp -n service/.env.example service/.env
 ```
 
-O Compose também sobe PostgreSQL 16 e persiste os dados no volume `postgres_data`. O `.env` da raiz define `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` e a porta publicada; os valores de exemplo são fictícios e servem apenas para desenvolvimento local. Depois, na raiz:
+O Compose também sobe PostgreSQL 16 e persiste os dados no volume `postgres_data`. O `.env` da raiz define `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` e a porta publicada; os valores de exemplo são fictícios e servem apenas para desenvolvimento local. Em ECS, o Transcribe usa a task role e a OpenAI usa uma chave injetada pelo Secrets Manager; para desenvolvimento local, configure acesso AWS de forma apropriada ao seu ambiente. Depois, na raiz:
 
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
 
-O Compose raiz declara o app, o driver, Django, ASGI, os três workers Celery, Redis e PostgreSQL. O arquivo `service/docker-compose.yml` continua disponível para subir apenas o backend; nesse modo, configure `POSTGRES_HOST` em `service/.env` para apontar para um banco externo.
+O Compose raiz declara o app, o driver, Django, ASGI, os três workers Celery, Celery Beat, Redis e PostgreSQL. O arquivo `service/docker-compose.yml` continua disponível para subir apenas o backend; nesse modo, configure `POSTGRES_HOST` em `service/.env` para apontar para um banco externo.
 
 - App: `http://localhost:3000`
 - API do service: `http://localhost:8002`

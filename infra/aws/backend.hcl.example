@@ -1,0 +1,4 @@
+# Copie para backend.hcl (ignorado). Bucket existente, sem credenciais.
+bucket = "example-terraform-state"
+key    = "environments/example/terraform.tfstate"
+region = "us-east-2"

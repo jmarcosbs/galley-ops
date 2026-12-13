@@ -5,7 +5,7 @@ x-service-common: &service-common
     context: ./service
   env_file:
     - ./service/.env
-  environment:
+  environment: &service-environment
     DJANGO_SETTINGS_MODULE: "${DJANGO_SETTINGS_MODULE:-core.settings}"
     PYTHONUNBUFFERED: "1"
     POSTGRES_DB: "${POSTGRES_DB:-galley_ops_dev}"
@@ -72,6 +72,14 @@ services:
   celery-notifications:
     <<: *service-common
     command: celery -A core worker -l info --concurrency=1 --queues=notifications
+
+  celery-kitchen:
+    <<: *service-common
+    command: celery -A core worker -l info --concurrency=1 --queues=kitchen
+
+  celery-bar:
+    <<: *service-common
+    command: celery -A core worker -l info --concurrency=1 --queues=bar
 
   celery-printing:
     <<: *service-common
