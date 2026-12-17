@@ -1,0 +1,16 @@
+aws_region = "us-east-2"
+aws_account_id = "123456789012"
+availability_zone = "us-east-2a"
+ami_id = "ami-REPLACE_WITH_UBUNTU_24_04_X86_64"
+github_repository = "YOUR-OWNER/YOUR-REPO"
+# Set this if token.actions.githubusercontent.com already exists in the project.
+existing_github_oidc_arn = ""
+# For an isolated HTTP test, restrict this to your public IPv4 CIDR.
+ingress_cidrs = ["0.0.0.0/0"]
+
+# Existing RDS network and source secrets; values are installation-specific.
+vpc_id = "vpc-REPLACE"
+public_subnet_id = "subnet-REPLACE"
+database_security_group_id = "sg-REPLACE"
+application_secret_arns = []
+cloudfront_only = true

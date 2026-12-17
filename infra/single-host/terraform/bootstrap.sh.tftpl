@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/galley-bootstrap.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl gnupg unzip python3 jq
+# The separate volume is retained across instance replacement. Never format an existing filesystem.
+volume_device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_id}
+for attempt in $(seq 1 120); do
+  [ -b "$volume_device" ] && break
+  sleep 5
+done
+[ -b "$volume_device" ]
+if ! blkid -s TYPE -o value "$volume_device" >/dev/null; then
+  [ -z "$(wipefs --no-act --noheadings --output TYPE "$volume_device")" ]
+  mkfs.ext4 "$volume_device"
+fi
+mkdir -p /srv/galley-data
+volume_uuid=$(blkid -s UUID -o value "$volume_device")
+grep -q "UUID=$volume_uuid " /etc/fstab || printf 'UUID=%s /srv/galley-data ext4 defaults 0 2\n' "$volume_uuid" >> /etc/fstab
+mount /srv/galley-data
+mkdir -p /etc/docker /opt/galley/releases /etc/galley
+chmod 700 /etc/galley
+curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /etc/galley/rds-ca.pem
+printf '{"data-root":"/srv/galley-data/docker"}\n' > /etc/docker/daemon.json
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable\n' > /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+mkdir -p /etc/systemd/system/docker.service.d
+printf '[Unit]\nRequiresMountsFor=/srv/galley-data\n' > /etc/systemd/system/docker.service.d/data.conf
+systemctl daemon-reload
+systemctl enable --now docker
+curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/galley-awscli.zip
+unzip -q /tmp/galley-awscli.zip -d /tmp/galley-awscli
+/tmp/galley-awscli/aws/install --update
+rm -rf /tmp/galley-awscli /tmp/galley-awscli.zip
+mkdir -p /var/lib/galley
+printf '%s\n' '${region}' > /var/lib/galley/region
+touch /var/lib/galley/bootstrap-complete

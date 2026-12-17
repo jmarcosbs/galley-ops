@@ -1,21 +1,7 @@
-# Copie para terraform.tfvars (ignorado). Exemplos ficticios, sem segredos.
-# Numa instalacao existente, preserve todos os valores de nomes e IDs.
-aws_region        = "us-east-2"
-aws_account_id    = "123456789012"
-resource_prefix   = "galley-example"
-app_bucket_name   = "example-galley-app-unique-name"
-database_name     = "galley_ops"
+# Copy to terraform.tfvars; keep installation-specific identifiers out of Git.
+aws_region = "us-east-2"
+aws_account_id = "123456789012"
+resource_prefix = "galley-ops"
+database_name = "galley_ops"
 database_username = "galley_admin"
-migration_ami_id  = "ami-00000000000000000" # substituir por AMI valida na regiao
-
-service_domain              = "service.example.com"
-public_site_domain          = "example.com"
-service_image_tag           = "example-release"
-openai_model                = "gpt-4.1-mini"
-validated_certificate_arn   = ""
-run_services                = false
-use_aws_homologation_domain = true
-request_service_certificate = false
-allow_http_testing          = false
-run_print_workers           = false
-enable_nfce_pem             = false
+single_host_origin_hostname = "ec2-YOUR-PUBLIC-IP.us-east-2.compute.amazonaws.com"

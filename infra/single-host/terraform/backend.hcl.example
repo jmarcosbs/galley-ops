@@ -1,0 +1,3 @@
+bucket = "YOUR-TERRAFORM-STATE-BUCKET"
+key = "single-host/terraform.tfstate"
+region = "us-east-2"

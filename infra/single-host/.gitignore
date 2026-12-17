@@ -1,0 +1,9 @@
+.env
+service.env
+certs/
+backups/
+runtime.json
+build-origins.json
+__pycache__/
+*.pyc
+rds-ca.pem

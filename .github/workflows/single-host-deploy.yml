@@ -1,0 +1,125 @@
+name: Deploy single host
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: single-host-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: single-host
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      SERVICE_REPOSITORY: ${{ vars.SERVICE_REPOSITORY }}
+      FRONTEND_REPOSITORY: ${{ vars.FRONTEND_REPOSITORY }}
+      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
+      BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+      RUNTIME_SECRET_ARN: ${{ vars.RUNTIME_SECRET_ARN }}
+      FRONTEND_SECRET_NAME: ${{ vars.FRONTEND_SECRET_NAME || 'galley-ops-front-envs' }}
+      NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL }}
+      NEXT_PUBLIC_WS_BASE_URL: ${{ vars.NEXT_PUBLIC_WS_BASE_URL }}
+      ENTRYPOINT_MODE: ${{ vars.ENTRYPOINT_MODE || 'cloudfront' }}
+      RELEASE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Check deployment variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in AWS_REGION DEPLOY_ROLE_ARN INSTANCE_ID SERVICE_REPOSITORY FRONTEND_REPOSITORY RELEASE_BUCKET BACKUP_BUCKET RUNTIME_SECRET_ARN NEXT_PUBLIC_API_BASE_URL NEXT_PUBLIC_WS_BASE_URL; do
+            test -n "${!key}" || { echo "Missing GitHub environment variable: $key" >&2; exit 1; }
+          done
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Validate runtime handling and select immutable release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s infra/single-host/tests -v
+          python3 infra/single-host/scripts/frontend-config.py fetch "$RUNNER_TEMP/galley-frontend.json"
+          python3 - <<'PYCODE'
+          import hashlib, json, os
+          from pathlib import Path
+          inputs = [os.environ['GITHUB_SHA'], os.environ['NEXT_PUBLIC_API_BASE_URL'], os.environ['NEXT_PUBLIC_WS_BASE_URL'], json.loads(Path(os.environ['RUNNER_TEMP'], 'galley-frontend.json').read_text())]
+          release = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:40]
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'RELEASE_SHA={release}\n')
+          PYCODE
+      - name: Build, check and publish images
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="${SERVICE_REPOSITORY%%/*}"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker build -t "$SERVICE_REPOSITORY:$RELEASE_SHA" service
+          docker run --rm -e DJANGO_SECRET_KEY=ci-validation-only "$SERVICE_REPOSITORY:$RELEASE_SHA" python manage.py check
+          python3 infra/single-host/scripts/frontend-config.py build "$RUNNER_TEMP/galley-frontend.json"
+          # Immutable tags make reruns safe: reuse already published images for this revision.
+          for repository in "$SERVICE_REPOSITORY" "$FRONTEND_REPOSITORY"; do
+            if ! aws ecr describe-images --repository-name "${repository#*/}" --image-ids imageTag="$RELEASE_SHA" >/dev/null 2>&1; then
+              docker push "$repository:$RELEASE_SHA"
+            fi
+          done
+      - name: Publish deployment bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          Path('infra/single-host/build-origins.json').write_text(json.dumps({
+              key: os.environ[key] for key in ('NEXT_PUBLIC_API_BASE_URL', 'NEXT_PUBLIC_WS_BASE_URL')
+          }))
+          PY
+          tar --exclude='__pycache__' -czf /tmp/galley-release.tar.gz -C infra/single-host \
+            compose.yaml compose.tls.yaml compose.cloudfront.yaml nginx scripts build-origins.json
+          aws s3 cp /tmp/galley-release.tar.gz "s3://$RELEASE_BUCKET/releases/$RELEASE_SHA.tar.gz" --only-show-errors
+      - name: Deploy through Systems Manager
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, shlex
+          from pathlib import Path
+          keys = ('AWS_REGION', 'RELEASE_SHA', 'RELEASE_BUCKET', 'BACKUP_BUCKET', 'RUNTIME_SECRET_ARN', 'SERVICE_REPOSITORY', 'FRONTEND_REPOSITORY', 'ENTRYPOINT_MODE')
+          env = ' '.join(f'{k}={shlex.quote(os.environ[k])}' for k in keys)
+          sha = os.environ['RELEASE_SHA']
+          directory = f'/opt/galley/releases/{sha}'
+          command = '\n'.join([
+              'set -eu',
+              f'mkdir -p {shlex.quote(directory)}',
+              'aws s3 cp ' + shlex.quote(f"s3://{os.environ['RELEASE_BUCKET']}/releases/{sha}.tar.gz") + ' ' + shlex.quote(directory + '/release.tar.gz') + ' --region ' + shlex.quote(os.environ['AWS_REGION']) + ' --only-show-errors',
+              f'tar -xzf {shlex.quote(directory + "/release.tar.gz")} -C {shlex.quote(directory)}',
+              f'{env} bash {shlex.quote(directory + "/scripts/deploy.sh")}',
+          ])
+          Path('/tmp/galley-ssm.json').write_text(json.dumps({'commands': [command], 'executionTimeout': ['1800']}))
+          PY
+          command_id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript --parameters file:///tmp/galley-ssm.json \
+            --query Command.CommandId --output text)
+          for attempt in $(seq 1 180); do
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || true)
+            case "$status" in
+              Success) echo "Release deployed successfully"; exit 0 ;;
+              Failed|Cancelled|TimedOut|Cancelling) echo "Deployment failed; inspect SSM command $command_id" >&2; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Timed out waiting for SSM command $command_id" >&2
+          exit 1

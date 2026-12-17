@@ -22,56 +22,15 @@ Galley Ops is a fully bootstrapped platform to digitize a family-owned restauran
 └── docs/         # Postman collections and docs
 ```
 
+## Single-host deployment
+
+For a lower-cost installation on one EC2 instance, see [`infra/single-host/`](infra/single-host/README.md). It runs Nginx, the static app, Django, Celery and Redis with Docker Compose. The AWS installation reuses the existing RDS PostgreSQL and Secrets Manager secrets; local PostgreSQL remains an optional profile. This is an independent alternative to the managed architecture below.
+
 ## Cloud architecture (AWS)
 
-Reusable infrastructure lives in [`infra/aws/`](infra/aws/). Each installation configures its region, domains, resource names, and state backend in local files ignored by Git. The diagram shows the reference architecture; see the [deployment guide](infra/aws/DEPLOY.md). The landing page and physical printing driver run outside this infrastructure.
+The retained database, original secrets, shared network and CloudFront entry point are managed in [`infra/aws/`](infra/aws/). The EC2 host, ECR repositories and deployment dependencies are managed independently in [`infra/single-host/terraform/`](infra/single-host/terraform/README.md). Installation-specific values stay in ignored configuration files and Secrets Manager. The physical printing driver remains outside AWS.
 
-```mermaid
-flowchart TB
-    client[Customers and internal app] --> cdn
-    dns[service.example.com<br/>configurable domain] -. future .-> alb
-
-    subgraph aws[AWS - configured region]
-        subgraph vpc[VPC 10.20.0.0/16]
-            subgraph public[Public subnets - 2 zones]
-                alb[Application Load Balancer<br/>Test HTTP; HTTPS after ACM validation]
-                nat[NAT Gateway]
-            end
-            subgraph private_app[Private application subnets - 2 zones]
-                web[ECS Fargate: Django web<br/>REST API]
-                asgi[ECS Fargate: Daphne<br/>WebSockets /ws/*]
-                default[ECS Fargate: Celery default]
-                notifications[ECS Fargate: Celery notifications]
-                printing[ECS Fargate: Celery printing<br/>3 processes; queues kitchen, bar, printing]
-            end
-            subgraph private_data[Private data subnets - 2 zones]
-                rds[(RDS PostgreSQL 17<br/>Single-AZ)]
-                redis[(ElastiCache Redis<br/>broker and channels)]
-            end
-            private_app --> nat
-        end
-        ecr[ECR<br/>service image] --> private_app
-        secrets[Secrets Manager<br/>Django, RDS, Telegram, Tailscale] --> private_app
-        private_app --> logs[CloudWatch Logs]
-        acm[ACM<br/>custom domain certificate<br/>at cutover only] -. future HTTPS .-> alb
-        app_bucket[(Private S3<br/>static app export)]
-        cdn[CloudFront<br/>staging frontend and API] -. private read access .-> app_bucket
-        state[S3<br/>Terraform remote state]
-    end
-
-    cdn -->|API and WebSockets| alb
-    alb -->|REST| web
-    alb -->|/ws/*| asgi
-    web --> rds
-    asgi --> redis
-    default --> redis
-    notifications --> redis
-    printing --> redis
-    default --> rds
-    notifications --> rds
-    printing --> rds
-    printing -. Tailscale .-> driver[Local printing driver<br/>outside AWS]
-```
+See the [single-host architecture diagram](infra/single-host/README.md#architecture-diagram) for CloudFront, Nginx, containers and external dependencies.
 
 **Per-installation configuration:** copy `terraform.tfvars.example` and `backend.hcl.example` to the corresponding local files ignored by Git, keeping actual values out of the repository. Restaurant secrets and operational settings live in AWS Secrets Manager. Each environment controls whether its services are running. LangChain uses OpenAI to interpret orders and Amazon Transcribe for speech recognition.
 
