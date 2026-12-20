@@ -1,11 +1,6 @@
 name: Deploy single host
 
 on:
-  workflow_call:
-    inputs:
-      environment:
-        type: string
-        required: true
   workflow_dispatch:
     inputs:
       environment:
