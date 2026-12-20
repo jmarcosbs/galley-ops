@@ -24,6 +24,7 @@ x-backend: &backend
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     PGSSLMODE: ${POSTGRES_SSLMODE:-disable}
     PGSSLROOTCERT: /etc/ssl/rds-ca.pem
+    PRINTER_HTTP_PROXY: ${PRINTER_HTTP_PROXY:-}
     REDIS_HOST: redis
     REDIS_PORT: "6379"
     REDIS_TLS: "false"
@@ -88,10 +89,6 @@ services:
 
   worker-fast:
     <<: *backend
-    environment:
-      <<: *backend-env
-      HTTP_PROXY: ${PRINTER_HTTP_PROXY:-}
-      NO_PROXY: redis,postgres,localhost,127.0.0.1,169.254.169.254
     command: >-
       celery -A core worker --loglevel=info --hostname=fast@%h
       --queues=notifications,kitchen,bar,printing --concurrency=${FAST_CONCURRENCY:-5}

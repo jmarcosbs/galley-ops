@@ -33,7 +33,8 @@ def main():
              "--query", "SecretString", "--output", "text"],
             capture_output=True, text=True, check=True,
         )
-        config = public_config(json.loads(result.stdout))
+        payload = json.loads(result.stdout)
+        config = public_config(payload["frontend"] if "frontend" in payload else payload)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as output:
             json.dump(config, output, sort_keys=True)

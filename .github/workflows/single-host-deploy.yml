@@ -1,14 +1,28 @@
 name: Deploy single host
 
 on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployment environment
+        type: choice
+        required: true
+        default: staging
+        options:
+          - staging
+          - prod
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: single-host-deploy
+  group: single-host-deploy-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
@@ -16,7 +30,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: single-host
+    environment: ${{ inputs.environment == 'staging' && 'single-host' || 'prod' }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
@@ -25,8 +39,8 @@ jobs:
       FRONTEND_REPOSITORY: ${{ vars.FRONTEND_REPOSITORY }}
       RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
       BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
-      RUNTIME_SECRET_ARN: ${{ vars.RUNTIME_SECRET_ARN }}
-      FRONTEND_SECRET_NAME: ${{ vars.FRONTEND_SECRET_NAME || 'galley-ops-front-envs' }}
+      RUNTIME_SECRET_ARN: ${{ inputs.environment == 'staging' && 'galley-ops-staging' || vars.RUNTIME_SECRET_ARN }}
+      FRONTEND_SECRET_NAME: ${{ inputs.environment == 'staging' && 'galley-ops-staging' || vars.RUNTIME_SECRET_ARN }}
       NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL }}
       NEXT_PUBLIC_WS_BASE_URL: ${{ vars.NEXT_PUBLIC_WS_BASE_URL }}
       ENTRYPOINT_MODE: ${{ vars.ENTRYPOINT_MODE || 'cloudfront' }}
