@@ -42,6 +42,8 @@ x-backend: &backend
   depends_on:
     redis:
       condition: service_healthy
+    postgres:
+      condition: service_healthy
   restart: unless-stopped
   init: true
   stop_grace_period: 150s
@@ -102,14 +104,14 @@ services:
       --prefetch-multiplier=1
 
   postgres:
-    profiles: [local-db]
     image: postgres:17-alpine
+    command: [postgres, '-c', 'shared_preload_libraries=pg_stat_statements']
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-galley_ops}
       POSTGRES_USER: ${POSTGRES_USER:-galley_ops}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - /srv/galley-data/postgres:/var/lib/postgresql/data
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 10s
@@ -161,5 +163,4 @@ services:
 
 volumes:
   tailscale_data:
-  postgres_data:
   redis_data:

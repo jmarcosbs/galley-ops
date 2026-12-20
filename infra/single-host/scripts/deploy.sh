@@ -22,6 +22,8 @@ export DOCKER_CONFIG="$auth_dir"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
 ln -sfn /etc/galley/rds-ca.pem "$release_dir/rds-ca.pem"
 cd "$release_dir"
+mountpoint -q /srv/galley-data
+mkdir -p /srv/galley-data/postgres
 compose=(docker compose --profile printing-vpn -f compose.yaml)
 # CloudFront provides public HTTPS; Nginx serves the application on EC2.
 if [[ "${ENTRYPOINT_MODE:-cloudfront}" == cloudfront ]]; then
@@ -54,7 +56,7 @@ fi
 "${compose[@]}" pull --quiet
 # Quiesce old writers, then back up before running migrations once.
 "${compose[@]}" stop worker-fast worker-ai web asgi gateway
-"${compose[@]}" up -d --wait redis
+"${compose[@]}" up -d --wait redis postgres
 if "${compose[@]}" run --rm --no-deps web python manage.py migrate --check; then
   echo 'Database schema is already up to date; no migration is applied.'
 else
@@ -71,4 +73,5 @@ else
 fi
 # Update the active path only after verification. Database migrations are not automatically reverted.
 ln -sfn "$release_dir" /opt/galley/current
+bash "$release_dir/scripts/install-postgres-backup.sh" "$BACKUP_BUCKET"
 printf 'Release %s deployed successfully.\n' "$RELEASE_SHA"
