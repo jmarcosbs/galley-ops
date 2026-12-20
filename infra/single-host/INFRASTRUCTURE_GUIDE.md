@@ -4,7 +4,7 @@ This guide explains the files used to operate Galley Ops on one EC2 host. It is 
 
 ## 1. Architecture and request flow
 
-The public CloudFront distribution provides HTTPS. It forwards requests to Nginx on the EC2 host over HTTP. Nginx serves the exported Next.js frontend and routes application requests to the appropriate container. The existing private RDS PostgreSQL database and Secrets Manager remain managed AWS services.
+The public CloudFront distribution provides HTTPS. It forwards requests to Nginx on the EC2 host over HTTP. Nginx serves the exported Next.js frontend and routes application requests to the appropriate container. PostgreSQL runs on EC2 with its data on EBS. Secrets Manager remains a managed AWS service.
 
 ```mermaid
 flowchart TB
@@ -28,7 +28,7 @@ flowchart TB
                 ai <--> redis
                 fast --> vpn
             end
-            db[(Private RDS PostgreSQL)]
+            db[(PostgreSQL on EC2 / EBS)]
             web --> db
             fast --> db
             ai --> db
@@ -52,11 +52,11 @@ flowchart TB
 
 1. A browser opens the CloudFront HTTPS address. CloudFront connects to the EC2 origin.
 2. Nginx serves static HTML, JavaScript and assets for the frontend. It proxies API and admin requests to Gunicorn and WebSocket connections to Daphne.
-3. Django stores application data in RDS. Redis provides the Celery broker, result backend and Channels messaging.
+3. Django stores application data in the local PostgreSQL container. Redis provides the Celery broker, result backend and Channels messaging.
 4. The fast worker consumes notifications, kitchen, bar and printing queues. Five execution slots are shared across these queues. The AI worker consumes the default queue with one slot. Queue order does not guarantee notification priority.
 5. Printing requests can pass through the Tailscale HTTP proxy to the restaurant driver. The physical driver runs outside AWS.
 
-The EC2 host is a single point of failure. RDS and the retained EBS volume have separate lifecycles. CloudFront HTTPS protects the browser connection; the configured origin connection is HTTP. Review origin access and transport requirements before changing the public network configuration.
+The EC2 host is a single point of failure. The retained EBS volume has a separate lifecycle from EC2. CloudFront HTTPS protects the browser connection; the configured origin connection is HTTP. Review origin access and transport requirements before changing the public network configuration.
 
 ## 2. File map
 
@@ -87,11 +87,11 @@ The EC2 host is a single point of failure. RDS and the retained EBS volume have 
 - **ASGI** — `asgi` starts Daphne for WebSockets. It shares the backend image and runtime configuration.
 - **Fast worker** — `worker-fast` consumes the four operational queues with configurable concurrency and prefetch 1. Its HTTP proxy supports printer access over Tailscale.
 - **AI worker** — `worker-ai` consumes the default queue with separate concurrency. It shares Redis with the fast worker.
-- **PostgreSQL** — `postgres` belongs to the optional `local-db` profile. AWS uses the retained RDS database. Do not enable the local profile accidentally on the AWS host.
+- **PostgreSQL** — `postgres` runs on the host and stores data on the mounted EBS volume.
 - **Tailscale** — `tailscale` belongs to the `printing-vpn` profile. It runs in userspace mode and exposes an internal HTTP proxy. Its state persists in a named volume.
 - **Database tools** — `db-tools` belongs to the `tools` profile. It provides PostgreSQL client tools for backup and restore.
 - **Redis** — `redis` stores broker and cache data locally. AOF persistence writes to a named volume. The health check runs `redis-cli ping`.
-- **Volumes** — `redis_data`, `tailscale_data` and `postgres_data` persist container data. On AWS, Docker data resides on the separate EBS data disk.
+- **Volumes** — `redis_data` and `tailscale_data` persist container data. PostgreSQL uses the EBS bind mount. On AWS, Docker data resides on the separate EBS data disk.
 
 Only Nginx publishes application ports to the host. Do not publish Redis or PostgreSQL to the internet. A health check reports container health; Docker's restart policy alone does not restart a merely unhealthy process.
 

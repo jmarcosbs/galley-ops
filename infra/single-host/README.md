@@ -11,12 +11,12 @@ A low-cost alternative to the managed AWS deployment: one Linux EC2 instance wit
 | Daphne (`asgi`) | WebSockets |
 | Celery (`worker-fast`) | `notifications,kitchen,bar,printing`, concurrency 5 |
 | Celery (`worker-ai`) | `default`, concurrency 1 |
-| PostgreSQL 17 | Existing RDS in the AWS deployment; optional `local-db` Compose profile for standalone installations |
+| PostgreSQL 17 | PostgreSQL on the EC2 host, with data on the retained EBS volume |
 | Redis 7 | Broker, cache and Channels, with AOF persistence in a named volume |
 
 Five fast task slots are shared, with a separate slot for default/AI work. Queue names match the existing application routing; listing notifications first does not reserve capacity or guarantee priority. Long printing tasks can delay notifications. Prefetch is 1; it reduces reservations but does not guarantee strict ordering or prevent duplicate deliveries. Test printer concurrency before operational use.
 
-Only Nginx publishes host ports. No ALB, NAT Gateway, Kong, ElastiCache or Fargate is required. This AWS installation retains the existing RDS and original application secrets. The existing managed infrastructure will continue to incur its own charges until it is separately stopped or removed.
+Only Nginx publishes host ports. No ALB, NAT Gateway, Kong, ElastiCache or Fargate is required. PostgreSQL runs on the EC2 host. Backups are uploaded daily to the environment's S3 backup bucket. The former RDS instances remain stopped pending retirement and still incur storage charges.
 
 For a file-by-file explanation, see the [Infrastructure Guide](INFRASTRUCTURE_GUIDE.md).
 
@@ -47,7 +47,7 @@ flowchart TB
                 ai <--> redis
                 fast --> vpn
             end
-            db[(Private RDS PostgreSQL)]
+            db[(PostgreSQL on EC2<br/>EBS data disk)]
             web --> db
             fast --> db
             ai --> db
@@ -80,7 +80,7 @@ A single host is a single point of failure. A restart affects every component, a
 
 For Secrets Manager injection and ECR deployments through GitHub Actions, use the [CI/CD guide](terraform/README.md). The steps below describe manual Compose operation.
 
-For manual standalone use, run from the repository root with submodules checked out. After configuring the files, export `COMPOSE_PROFILES=local-db` in that shell to include the local PostgreSQL service. The AWS pipeline instead enables `printing-vpn` and uses RDS:
+For manual standalone use, run from the repository root with submodules checked out. The PostgreSQL service starts with Compose. On AWS, the pipeline also enables `printing-vpn`. Ensure `/srv/galley-data` is mounted before starting Compose:
 
 ```bash
 cd infra/single-host
@@ -114,7 +114,7 @@ To use previously published images, set `SERVICE_IMAGE` and `FRONTEND_IMAGE` and
 For a NEW, EMPTY database only, start dependencies, apply migrations and create an administrator:
 
 ```bash
-docker compose --profile local-db up -d --wait postgres redis
+docker compose up -d --wait postgres redis
 docker compose run --rm web python manage.py migrate
 docker compose run --rm web python manage.py createsuperuser
 docker compose up -d --no-build
@@ -126,11 +126,13 @@ No migration runs automatically at container startup. To import an existing data
 
 Frontend: `/`. Django admin: `/admin/`. API and Telegram webhook routes remain under `/api/`; WebSockets remain under `/ws/`. WhiteNoise serves Django admin static files directly from the backend image.
 
-## RDS and original secrets
+## PostgreSQL and backups
 
-The AWS deployment sets `POSTGRES_HOST` to the existing private RDS endpoint and `POSTGRES_SSLMODE=verify-full`. Bootstrap downloads the public RDS CA bundle to `/etc/galley/rds-ca.pem`; deployments mount it read-only into the applications and database tools. PostgreSQL is not started locally unless the `local-db` profile is explicitly selected. Before a manual local test, download the public [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to `rds-ca.pem`, or use the AWS bootstrap copy.
+The AWS deployment sets `POSTGRES_HOST=postgres` and `POSTGRES_SSLMODE=disable` for the private Docker network. The database is not exposed on a host port. Its files live in `/srv/galley-data/postgres` on the retained EBS volume. The password is stored in the environment's Secrets Manager JSON under `compose.POSTGRES_PASSWORD`.
 
-The runtime secret supports a `sources` list of original secret ARNs. Each deployment resolves those references on the host, including the latest RDS password, rather than keeping duplicated credentials. Only the installation-specific ARN mapping is stored in Secrets Manager. The EC2 role is scoped to those sources.
+The deployment installs a daily systemd backup timer. It writes a custom-format dump to the EBS disk and uploads it to the configured S3 backup bucket. Check `systemctl status galley-postgres-backup.timer` and `journalctl -u galley-postgres-backup.service`. Restore into an isolated database and verify application data before replacing a live database.
+
+The former RDS instances are retained as legacy resources pending explicit retirement. Their data is no longer current after the cutover. Stopped RDS instances still incur storage charges and automatically restart after seven days.
 
 ## HTTPS
 
